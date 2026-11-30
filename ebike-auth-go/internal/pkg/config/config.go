@@ -87,6 +87,12 @@ type AppConfigStruct struct {
 	YuhuanYudaoxingCustom bool
 	Yudaoxing             YudaoxingConfig
 	WeixinPublicPlatform  WeixinPublicPlatformConfig
+	// PhoneSecretKey (PHONE_SECRET_KEY) is the HMAC key of the business
+	// tenant-switch secret, shared with ebike-gateway-go. Empty: no secret passes.
+	PhoneSecretKey string
+	// PhoneSecretLegacy (PHONE_SECRET_LEGACY=true) still accepts the old business
+	// secret sha256(phone + "_xyy@2022"), which anyone can compute. Rollout only.
+	PhoneSecretLegacy bool
 }
 
 type YudaoxingConfig struct {
@@ -186,6 +192,9 @@ func overrideWithEnv() {
 	} else if val := os.Getenv("NACOS_REGISTER_ENABLED"); val != "" {
 		AppConfig.Nacos.RegisterEnabled = strings.ToLower(val) == "true"
 	}
+
+	AppConfig.PhoneSecretKey = os.Getenv("PHONE_SECRET_KEY")
+	AppConfig.PhoneSecretLegacy = strings.ToLower(os.Getenv("PHONE_SECRET_LEGACY")) == "true"
 }
 
 func InitConfigFromNacos() error {

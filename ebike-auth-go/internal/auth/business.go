@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"crypto/hmac"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -54,6 +55,19 @@ func getPlatformName(platform string) string {
 		return "other"
 	}
 	return platform
+}
+
+// businessPhoneSecretValid checks the tenant-switch secret the gateway handed
+// to the user with this pin (utils.PhoneSecret). The Java-era secret
+// sha256(phone + "_xyy@2022") is derived from public data and passes only while
+// PHONE_SECRET_LEGACY is on.
+func businessPhoneSecretValid(phone, secret, pin string) bool {
+	if key := config.AppConfig.PhoneSecretKey; key != "" && pin != "" &&
+		hmac.Equal([]byte(secret), []byte(utils.PhoneSecret(key, pin))) {
+		return true
+	}
+	return config.AppConfig.PhoneSecretLegacy &&
+		hmac.Equal([]byte(secret), []byte(utils.Sha256(phone+"_xyy@2022")))
 }
 
 func verifyClient(c *gin.Context) (string, error) {
@@ -234,15 +248,11 @@ func BusinessTokenHandler(c *gin.Context) {
 			sendError(c, CodeIllegalArgument, "phone and secret are required")
 			return
 		}
-		// String secret2 = Hashing.sha256().newHasher().putString(phone+"_xyy@2022", Charsets.UTF_8).hash().toString();
-		expectedSecret := utils.Sha256(cmd.Phone + "_xyy@2022")
-		if cmd.Secret != expectedSecret {
-			sendError(c, CodeException, "手机秘钥不匹配")
-			return
-		}
+		// Unknown phone and wrong secret answer alike, so phones cannot be probed.
 		user, err = rpc.BusinessGetUserByPhone(c, cmdCtx, cmd.Phone)
-		if err != nil || user == nil {
-			sendError(c, CodeUserNotFound, "用户不存在")
+		if err != nil || user == nil || !businessPhoneSecretValid(cmd.Phone, cmd.Secret, user.Pin) {
+			logger.WithContext(c).Warn("phone_secret refused", zap.String("phone", cmd.Phone))
+			sendError(c, CodeException, "手机秘钥不匹配")
 			return
 		}
 		c.Set("pin", user.Pin)

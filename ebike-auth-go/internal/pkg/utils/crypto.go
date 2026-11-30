@@ -3,6 +3,7 @@ package utils
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/md5"
 	"crypto/sha256"
 	"encoding/base64"
@@ -18,6 +19,15 @@ func Sha256(data string) string {
 	h := sha256.New()
 	h.Write([]byte(data))
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+// PhoneSecret is the business tenant-switch secret of the user with this pin.
+// ebike-gateway-go puts it into the /business/tenant/queryList response; keep
+// the two in step (proxy.PhoneSecret there).
+func PhoneSecret(key, pin string) string {
+	m := hmac.New(sha256.New, []byte(key))
+	m.Write([]byte("ebike-phone-secret:v2:" + pin))
+	return "v2" + hex.EncodeToString(m.Sum(nil))
 }
 
 // MatchesSHA256 compares plain password with stored hash

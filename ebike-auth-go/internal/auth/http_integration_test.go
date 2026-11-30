@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"ebike-auth-go/internal/pkg/config"
 	"ebike-auth-go/internal/pkg/redis"
 	"ebike-auth-go/internal/pkg/utils"
 )
@@ -102,20 +103,47 @@ func TestHTTPBusinessTokenPCNoPermission(t *testing.T) {
 	}
 }
 
-func TestHTTPBusinessPhoneSecretJavaFormula(t *testing.T) {
+func TestHTTPBusinessPhoneSecret(t *testing.T) {
 	env := setupIntegrationEnv(t, "business")
-	phone := "+86-13300000001"
-	_, result := postOAuthToken(t, env.router, testTenantID, testClientPass, map[string]interface{}{
-		"grant_type": "phone_secret",
-		"phone":      phone,
-		"secret":     javaBusinessPhoneSecret(phone),
-		"traceId":    testTraceID,
-		"tenantId":   testTenantID,
-		"platform":   testPlatform,
-		"deviceId":   testDeviceID,
-	}, nil)
-	if !result.Success {
-		t.Fatalf("expected success, got %+v", result)
+	phone := "+86-13300000001" // pin phone001 in the fake user service
+	login := func(secret string) apiResult {
+		_, result := postOAuthToken(t, env.router, testTenantID, testClientPass, map[string]interface{}{
+			"grant_type": "phone_secret",
+			"phone":      phone,
+			"secret":     secret,
+			"traceId":    testTraceID,
+			"tenantId":   testTenantID,
+			"platform":   testPlatform,
+			"deviceId":   testDeviceID,
+		}, nil)
+		return result
+	}
+	config.AppConfig.PhoneSecretKey = "test-key"
+	config.AppConfig.PhoneSecretLegacy = false
+	t.Cleanup(func() { config.AppConfig.PhoneSecretKey, config.AppConfig.PhoneSecretLegacy = "", false })
+
+	if r := login(utils.PhoneSecret("test-key", "phone001")); !r.Success {
+		t.Fatalf("secret of the user's own pin must pass, got %+v", r)
+	}
+	for name, secret := range map[string]string{
+		"legacy formula":    javaBusinessPhoneSecret(phone),
+		"another user's":    utils.PhoneSecret("test-key", "someone-else"),
+		"another key":       utils.PhoneSecret("other-key", "phone001"),
+		"legacy hash of v2": utils.Sha256(utils.PhoneSecret("test-key", "phone001")),
+	} {
+		if r := login(secret); r.Success || r.Code != CodeException {
+			t.Errorf("%s secret must be refused, got %+v", name, r)
+		}
+	}
+
+	config.AppConfig.PhoneSecretLegacy = true
+	if r := login(javaBusinessPhoneSecret(phone)); !r.Success {
+		t.Fatalf("legacy secret must pass while PHONE_SECRET_LEGACY is on, got %+v", r)
+	}
+
+	config.AppConfig.PhoneSecretKey, config.AppConfig.PhoneSecretLegacy = "", false
+	if r := login(utils.PhoneSecret("", "phone001")); r.Success {
+		t.Fatalf("without a key no secret may pass, got %+v", r)
 	}
 }
 
@@ -161,35 +189,64 @@ func TestHTTPBusinessRefreshAndLogout(t *testing.T) {
 	}
 }
 
-func TestHTTPClientPhoneCodeDebugBypass(t *testing.T) {
+func TestHTTPClientPhoneCode(t *testing.T) {
 	env := setupIntegrationEnv(t, "client")
-	_, result := postOAuthToken(t, env.router, testTenantID, testClientPass, map[string]interface{}{
-		"grant_type":  "phone_code",
-		"phone":       "+86-13300001111",
-		"messageCode": "88888888",
-		"traceId":     testTraceID,
-		"tenantId":    testTenantID,
-		"platform":    testPlatform,
-		"deviceId":    testDeviceID,
-	}, nil)
-	if !result.Success {
-		t.Fatalf("expected success, got %+v", result)
+	config.AppConfig.EnablePhoneVerify = true
+	t.Cleanup(func() { config.AppConfig.EnablePhoneVerify = false })
+	login := func(code, secret string, headers map[string]string) apiResult {
+		body := map[string]interface{}{
+			"grant_type":  "phone_code",
+			"phone":       "+86-13300001111",
+			"messageCode": code,
+			"traceId":     testTraceID,
+			"tenantId":    testTenantID,
+			"platform":    testPlatform,
+			"deviceId":    testDeviceID,
+		}
+		if secret != "" {
+			body["secret"] = secret
+		}
+		_, result := postOAuthToken(t, env.router, testTenantID, testClientPass, body, headers)
+		return result
+	}
+	public := map[string]string{PublicEdgeHeader: "public"}
+
+	if r := login(testMessageCode, "", public); !r.Success {
+		t.Fatalf("valid SMS code must pass, got %+v", r)
+	}
+	if r := login("88888888", "", public); r.Success || r.Code != CodeMessageCodeVerifyFailed {
+		t.Fatalf("the old debug code must be refused, got %+v", r)
+	}
+	if r := login("000000", "xyy@2022", public); r.Success {
+		t.Fatalf("the fixed secret must be refused through the public ingress, got %+v", r)
+	}
+	if r := login("000000", "xyy@2022", nil); !r.Success {
+		t.Fatalf("partner call with the fixed secret must still pass, got %+v", r)
+	}
+	if r := login("000000", "other", nil); r.Success {
+		t.Fatalf("a wrong secret must be refused, got %+v", r)
 	}
 }
 
 func TestHTTPClientPhoneSecretJavaFormula(t *testing.T) {
 	env := setupIntegrationEnv(t, "client")
-	_, result := postOAuthToken(t, env.router, testTenantID, testClientPass, map[string]interface{}{
-		"grant_type": "phone_secret",
-		"phone":      javaPhoneSecretPhone,
-		"secret":     javaClientPhoneSecret(testTenantID),
-		"traceId":    testTraceID,
-		"tenantId":   testTenantID,
-		"platform":   testPlatform,
-		"deviceId":   testDeviceID,
-	}, nil)
-	if !result.Success {
-		t.Fatalf("expected success, got %+v", result)
+	login := func(headers map[string]string) apiResult {
+		_, result := postOAuthToken(t, env.router, testTenantID, testClientPass, map[string]interface{}{
+			"grant_type": "phone_secret",
+			"phone":      javaPhoneSecretPhone,
+			"secret":     javaClientPhoneSecret(testTenantID),
+			"traceId":    testTraceID,
+			"tenantId":   testTenantID,
+			"platform":   testPlatform,
+			"deviceId":   testDeviceID,
+		}, headers)
+		return result
+	}
+	if r := login(nil); !r.Success {
+		t.Fatalf("partner call on the private network must pass, got %+v", r)
+	}
+	if r := login(map[string]string{PublicEdgeHeader: "public"}); r.Success || r.Code != CodeException {
+		t.Fatalf("phone_secret through the public ingress must be refused, got %+v", r)
 	}
 }
 

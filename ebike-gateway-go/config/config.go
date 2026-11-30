@@ -53,7 +53,8 @@ type MirrorConfig struct {
 
 type AppConfigStruct struct {
 	Port            int
-	MetricsPort     int // METRICS_PORT, 0 disables; never the public port
+	MetricsPort     int    // METRICS_PORT, 0 disables; never the public port
+	PhoneSecretKey  string // PHONE_SECRET_KEY, HMAC key of the tenant-switch secret, shared with ebike-auth-go
 	GatewayMode     string // "business" or "client"
 	Nacos           NacosConfig
 	Redis           RedisInstance
@@ -141,6 +142,8 @@ func overrideWithEnv() {
 			AppConfig.MetricsPort = p
 		}
 	}
+
+	AppConfig.PhoneSecretKey = os.Getenv("PHONE_SECRET_KEY")
 
 	if val := os.Getenv("SPRING_CLOUD_NACOS_DISCOVERY_SERVER_ADDR"); val != "" {
 		AppConfig.Nacos.ServerAddr = val

@@ -42,3 +42,8 @@ func checkBusinessPCPermission(platform string, user *rpc.UserDO) bool {
 	}
 	return user != nil && len(user.Codes) > 0
 }
+
+// PublicEdgeHeader is set by the public ingress on every request it forwards
+// (nginx proxy_set_header, so a client cannot drop or forge it). Requests from
+// partner platforms on the private network arrive without it.
+const PublicEdgeHeader = "X-Ebike-Edge"

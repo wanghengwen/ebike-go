@@ -126,12 +126,19 @@ func newManagementMockServer(t *testing.T, mode string) *httptest.Server {
 		case "/user/updateLastLogin":
 			writeJSON(w, rpc.ManagementResult[string]{Code: "SUCCESS", Data: "ok"})
 		case "/code/verify", "/email/code/verify":
-			writeJSON(w, rpc.ManagementResult[bool]{Code: "SUCCESS", Data: true})
+			var req struct {
+				Code string `json:"code"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			writeJSON(w, rpc.ManagementResult[bool]{Code: "SUCCESS", Data: req.Code == testMessageCode})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
 }
+
+// testMessageCode is the only SMS code the fake management service accepts.
+const testMessageCode = "135790"
 
 func extractPinFromBody(r *http.Request) string {
 	var req struct {

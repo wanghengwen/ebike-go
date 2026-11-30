@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"ebike-gateway-go/config"
 	"ebike-gateway-go/logger"
 	"ebike-gateway-go/response"
 	"github.com/gin-gonic/gin"
@@ -92,15 +93,17 @@ func (pe *ProxyEngine) getOrCreateProxy(remote *url.URL) *httputil.ReverseProxy 
 
 	proxy := httputil.NewSingleHostReverseProxy(remote)
 	proxy.Transport = gatewayTransport
-	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
-		logger.Log.Error("Proxy connection failed", zap.String("path", r.URL.Path), zap.Error(err))
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadGateway)
-		_, _ = w.Write([]byte(`{"success":false,"code":"00001","msg":"Bad Gateway: downstream service unreachable","data":null}`))
-	}
+	proxy.ErrorHandler = proxyError
 
 	actual, _ := pe.proxyCache.LoadOrStore(key, proxy)
 	return actual.(*httputil.ReverseProxy)
+}
+
+func proxyError(w http.ResponseWriter, r *http.Request, err error) {
+	logger.Log.Error("Proxy connection failed", zap.String("path", r.URL.Path), zap.Error(err))
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusBadGateway)
+	_, _ = w.Write([]byte(`{"success":false,"code":"00001","msg":"Bad Gateway: downstream service unreachable","data":null}`))
 }
 
 // matchAntPath converts Spring AntPath pattern to regex and matches the path
@@ -178,6 +181,11 @@ func (pe *ProxyEngine) HandleRequest(c *gin.Context) {
 	}
 
 	proxy := pe.getOrCreateProxy(remote)
+	if key := config.AppConfig.PhoneSecretKey; key != "" && isPhoneSecretPath(c.Request.URL.Path) {
+		proxy = phoneSecretProxy(remote, key, callerPin(c), proxyError)
+		// Let the transport negotiate and decode compression for the rewrite.
+		c.Request.Header.Del("Accept-Encoding")
+	}
 
 	c.Request.URL.Host = remote.Host
 	c.Request.URL.Scheme = remote.Scheme

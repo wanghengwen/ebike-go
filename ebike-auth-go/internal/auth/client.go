@@ -140,26 +140,22 @@ func ClientTokenHandler(c *gin.Context) {
 			sendError(c, CodeIllegalArgument, "phone and messageCode are required")
 			return
 		}
-		// In Java, if secret == "xyy@2022", skip SMS verification
+		// As in Java, the fixed secret "xyy@2022" skips the SMS check. It is
+		// public, so it is honoured only off the public ingress (partners).
 		if cmd.Secret != "" {
-			if cmd.Secret != "xyy@2022" {
+			if cmd.Secret != "xyy@2022" || c.GetHeader(PublicEdgeHeader) != "" {
 				logger.WithContext(c).Warn("Secret not match", zap.String("phone", cmd.Phone))
 				sendError(c, CodeException, "手机秘钥不匹配")
 				return
 			}
 			logger.WithContext(c).Info("Getting access token via phone_code with secret bypass", zap.String("phone", cmd.Phone), zap.String("tenantId", tenantId))
 		} else {
-			// 88888888 is a debug code that skips verification
-			if cmd.MessageCode != "88888888" {
-				logger.WithContext(c).Info("Getting access token via phone_code", zap.String("phone", cmd.Phone), zap.String("tenantId", tenantId))
-				ok, err := rpc.VerifyPhoneMessageCode(c, cmdCtx, "1", cmd.Phone, cmd.MessageCode)
-				if err != nil || !ok {
-					logger.WithContext(c).Warn("Message code verify failed", zap.String("phone", cmd.Phone), zap.Error(err))
-					sendError(c, CodeMessageCodeVerifyFailed, "验证码校验失败")
-					return
-				}
-			} else {
-				logger.WithContext(c).Info("Getting access token via phone_code with debug code bypass", zap.String("phone", cmd.Phone), zap.String("tenantId", tenantId))
+			logger.WithContext(c).Info("Getting access token via phone_code", zap.String("phone", cmd.Phone), zap.String("tenantId", tenantId))
+			ok, err := rpc.VerifyPhoneMessageCode(c, cmdCtx, "1", cmd.Phone, cmd.MessageCode)
+			if err != nil || !ok {
+				logger.WithContext(c).Warn("Message code verify failed", zap.String("phone", cmd.Phone), zap.Error(err))
+				sendError(c, CodeMessageCodeVerifyFailed, "验证码校验失败")
+				return
 			}
 		}
 
@@ -217,6 +213,13 @@ func ClientTokenHandler(c *gin.Context) {
 	case "phone_secret":
 		if cmd.Phone == "" || cmd.Secret == "" {
 			sendError(c, CodeIllegalArgument, "phone and secret are required")
+			return
+		}
+		// The secret below is derived from public data. Partner platforms call
+		// from the private network; through the public ingress it is refused.
+		if c.GetHeader(PublicEdgeHeader) != "" {
+			logger.WithContext(c).Warn("phone_secret refused on the public entry", zap.String("phone", cmd.Phone))
+			sendError(c, CodeException, "手机秘钥不匹配")
 			return
 		}
 		expectedSecret := utils.Sha256(cmd.Phone + "_xyy@2022@" + tenantId)
