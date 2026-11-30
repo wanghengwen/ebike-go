@@ -53,6 +53,7 @@ type MirrorConfig struct {
 
 type AppConfigStruct struct {
 	Port            int
+	MetricsPort     int // METRICS_PORT, 0 disables; never the public port
 	GatewayMode     string // "business" or "client"
 	Nacos           NacosConfig
 	Redis           RedisInstance
@@ -68,6 +69,7 @@ type AppConfigStruct struct {
 
 var AppConfig = &AppConfigStruct{
 	Port:          8080,
+	MetricsPort:   9100,
 	GatewayMode:   "client",
 	ManagementUrl: "http://ebike-management:8080",
 	RedisRequired: true,
@@ -131,6 +133,12 @@ func overrideWithEnv() {
 	} else if val := os.Getenv("XYY_HTTP_PORT"); val != "" {
 		if p, err := strconv.Atoi(val); err == nil {
 			AppConfig.Port = p
+		}
+	}
+
+	if val := os.Getenv("METRICS_PORT"); val != "" {
+		if p, err := strconv.Atoi(val); err == nil {
+			AppConfig.MetricsPort = p
 		}
 	}
 

@@ -22,7 +22,7 @@ import (
 	"go.uber.org/zap"
 )
 
-var Version = "1.0.25-debug"
+var Version = "1.0.27"
 
 func main() {
 	logger.InitLogger()
@@ -105,8 +105,20 @@ func main() {
 		"100.64.0.0/10",
 	})
 
-	r.GET("/actuator/prometheus", gin.WrapH(promhttp.Handler()))
+	// Prometheus metrics are served on their own port, which the Service and
+	// the ingress do not expose; never on the public gateway port.
+	if config.AppConfig.MetricsPort > 0 {
+		go func() {
+			mux := http.NewServeMux()
+			mux.Handle("/actuator/prometheus", promhttp.Handler())
+			addr := fmt.Sprintf(":%d", config.AppConfig.MetricsPort)
+			if err := http.ListenAndServe(addr, mux); err != nil {
+				logger.Log.Error("Metrics server stopped", zap.Error(err))
+			}
+		}()
+	}
 
+	r.Use(middleware.GuardMiddleware())
 	r.Use(metrics.Middleware())
 	r.Use(middleware.CorsMiddleware())
 	r.Use(proxyEngine.MatchRouteMiddleware())

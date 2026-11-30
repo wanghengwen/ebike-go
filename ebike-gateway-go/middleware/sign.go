@@ -43,11 +43,6 @@ func SignMiddleware() gin.HandlerFunc {
 			}
 		}
 
-		if c.Query("magic") == "god" || c.GetHeader("magic") == "god" {
-			c.Next()
-			return
-		}
-
 		signHdr := sign.ParseRequestHeaders(c.Request.Header)
 		if signHdr.Timestamp == "" || signHdr.Sign == "" {
 			response.Abort(c, http.StatusBadRequest, response.CodeParamException, "缺少签名头")

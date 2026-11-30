@@ -29,6 +29,10 @@ func ReadBodyMiddleware() gin.HandlerFunc {
 			c.Next()
 			return
 		}
+		if _, cached := c.Get("bodyBytes"); cached {
+			c.Next()
+			return
+		}
 
 		bodyBytes, err := io.ReadAll(c.Request.Body)
 		if err != nil {
