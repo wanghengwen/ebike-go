@@ -8,7 +8,6 @@ import (
 	"log"
 	"net/http"
 	"strings"
-	"time"
 
 	"identity-auth-go/internal/pkg/config"
 	"identity-auth-go/internal/pkg/mask"
@@ -66,7 +65,8 @@ func UploadFaceImg(match bool, idNo, name string, base64Data string) (string, er
 	path := getPath(match, idNo, name)
 	log.Printf("[oss] uploading face image to path=%s", mask.MaskOSSPath(path))
 
-	err = bucket.PutObject(path, bytes.NewReader(data))
+	// Face photos are personal data: private, read back with the key (FaceImgBase64).
+	err = bucket.PutObject(path, bytes.NewReader(data), alioss.ObjectACL(alioss.ACLPrivate))
 	if err != nil {
 		log.Printf("[oss] upload error: %v", err)
 		return "", err
@@ -77,44 +77,32 @@ func UploadFaceImg(match bool, idNo, name string, base64Data string) (string, er
 	return url, nil
 }
 
-// GetUrl returns the public URL for a face image.
+// GetUrl returns the URL recorded for a face image (not readable anonymously).
 func GetUrl(match bool, idCardNum, name string) string {
 	return config.GlobalConfig.OSS.UrlPrefix + "/" + getPath(match, idCardNum, name)
 }
 
-// UrlToBase64 downloads an image from URL and returns its base64 encoding.
-// Returns ("", false) if the image doesn't exist (404).
-// Matches Java's ImageUtils.urlToBase64()
-func UrlToBase64(imageUrl string) (string, bool) {
-	httpClient := &http.Client{Timeout: 5 * time.Second}
-	resp, err := httpClient.Get(imageUrl)
+// FaceImgBase64 reads a stored face image with the OSS key and returns its
+// base64 encoding; ("", false) if there is none or it cannot be read.
+func FaceImgBase64(match bool, idCardNum, name string) (string, bool) {
+	if bucket == nil {
+		return "", false
+	}
+	path := getPath(match, idCardNum, name)
+	body, err := bucket.GetObject(path)
 	if err != nil {
-		log.Printf("[oss] failed to download image: %v", err)
+		if se, ok := err.(alioss.ServiceError); !ok || se.StatusCode != http.StatusNotFound {
+			log.Printf("[oss] failed to read %s: %v", mask.MaskOSSPath(path), err)
+		}
 		return "", false
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == 404 {
-		return "", false
-	}
-	if resp.StatusCode != 200 {
-		log.Printf("[oss] unexpected status %d for %s", resp.StatusCode, mask.MaskURL(imageUrl))
-		return "", false
-	}
-
-	data, err := io.ReadAll(resp.Body)
+	defer body.Close()
+	data, err := io.ReadAll(body)
 	if err != nil {
 		log.Printf("[oss] failed to read image body: %v", err)
 		return "", false
 	}
-
-	encoded := base64.StdEncoding.EncodeToString(data)
-	// Remove whitespace like Java does
-	encoded = strings.ReplaceAll(encoded, "\n", "")
-	encoded = strings.ReplaceAll(encoded, "\r", "")
-	encoded = strings.ReplaceAll(encoded, "\t", "")
-	encoded = strings.ReplaceAll(encoded, " ", "")
-	return encoded, true
+	return base64.StdEncoding.EncodeToString(data), true
 }
 
 func getPath(match bool, idNo, name string) string {

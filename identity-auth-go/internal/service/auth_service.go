@@ -184,8 +184,7 @@ func (s *AuthService) matchIdCardFace(req model.AuthRequest, supplierId int64) *
 
 // matchFace tries to match against a previously stored face image.
 func (s *AuthService) matchFace(req model.AuthRequest, match bool) *model.R {
-	url := ossutil.GetUrl(match, req.IdCardNum, req.Name)
-	cacheImg, ok := ossutil.UrlToBase64(url)
+	cacheImg, ok := ossutil.FaceImgBase64(match, req.IdCardNum, req.Name)
 	if !ok {
 		return nil // No cached image
 	}
